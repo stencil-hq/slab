@@ -40,6 +40,7 @@ tokens {
 params {
   pages list(Page) = []
   active_page text = ""
+  word_count text = ""
   blocks list(Block) = []
   slash_open bool = false
   slash_items list(MenuItem) = []
@@ -50,34 +51,40 @@ params {
   sidebar_open bool = true
   drag_over_key text = ""
 }
-def Page(title="") export {
-  row w=fill h=30 pad=4,12 align=center radius=4 act=open_page {
+def Page(title="", is_active=false) export {
+  row w=fill h=30 pad=4,12 align=center radius=0 act=open_page {
     when hover { bg=color.surface1 }
+    // Active page: cyan left rule over the dither wash (oracle chrome).
+    when is_active { bg=color.dither_cyan grain=0.08,1 stroke-w=2 stroke=color.accent stroke-sides=l }
     text title style=text.ui color=color.text_secondary w=fill nowrap ellipsis
   }
 }
 
 def MenuItem(label="") export {
-  row w=fill h=36 pad=4,12 align=center radius=4 act=slash_pick {
+  row w=fill h=36 pad=4,12 align=center radius=0 act=slash_pick {
     when hover { bg=color.surface2 }
     text label style=text.ui w=fill nowrap ellipsis
   }
 }
-def Block(label="", checked=false, text="", size=16, weight=400, leading=26, tracking=0, family="Inter", color=#F5F5F6, is_bullet=false, is_numbered=false, is_todo=false, is_quote=false, is_code=false, is_divider=false) export {
-  row w=fill key=key pad=4,0 {
-    // gutter col (w~24, opacity spring on hover)
-    col w=24 pad=4,0 align=center opacity=0 {
+def Block(label="", checked=false, text="", size=16, weight=400, leading=26, tracking=0, family="Inter", color=#F5F5F6, margin_top=0, margin_bottom=0, is_bullet=false, is_numbered=false, is_todo=false, is_quote=false, is_code=false, is_divider=false, is_drag_over=false) export {
+  row w=fill key=key pad=0,0 pad-t=margin_top pad-b=margin_bottom context=ctx_open_menu {
+    // Drop indicator: top hairline on the row, never a layout child.
+    when is_drag_over { stroke-w=1 stroke=color.accent stroke-sides=t }
+    // gutter col (w=44 to align with content, opacity spring on hover)
+    col w=44 pad=4,0 align=center opacity=0 {
       when hover { opacity=1 }
-      row w=20 h=20 align=center act=insert_below radius=4 {
-        when hover { bg=color.surface1 }
-        text "+" style=text.micro color=color.text_secondary
-      }
-      row w=20 h=20 align=center drag=block_drag drop=block_drop drag-ghost radius=4 {
-        when hover { bg=color.surface1 }
-        col gap=2 align=center {
-          row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
-          row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
-          row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
+      row w=44 h=24 align=center {
+        row w=20 h=20 align=center act=insert_below radius=0 {
+          when hover { bg=color.surface1 }
+          text "+" style=text.micro color=color.text_secondary
+        }
+        row w=20 h=20 align=center drag=block_drag drop=block_drop drag-end=block_drag_end drag-ghost radius=0 {
+          when hover { bg=color.surface1 }
+          col gap=2 align=center {
+            row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
+            row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
+            row gap=2 { rect w=2 h=2 bg=color.text_secondary; rect w=2 h=2 bg=color.text_secondary }
+          }
         }
       }
     }
@@ -86,17 +93,17 @@ def Block(label="", checked=false, text="", size=16, weight=400, leading=26, tra
     col w=fill pad=0,8 {
       when is_divider {
         row w=fill pad=12,0 {
-          rect w=fill h=1 bg=color.border_subtle
+          rect w=fill h=1 bg=color.border_strong
         }
       }
       when !is_divider {
-        row w=fill {
-          when is_code { pad=16; radius=8; bg=color.code_bg }
+        row w=fill min-h=leading {
+          when is_code { pad=16; radius=0; bg=color.surface2 }
           row w=0 h=fill clip {
             when is_bullet {
               w=24
               row w=24 h=fill align=center {
-                row w=6 h=6 radius=3 bg=color.text
+                row w=6 h=6 radius=3 bg=color.text_tertiary
               }
             }
           }
@@ -108,8 +115,8 @@ def Block(label="", checked=false, text="", size=16, weight=400, leading=26, tra
           }
           row w=0 h=fill clip {
             when is_todo {
-              w=24
-              row w=16 h=16 radius=4 stroke-w=1 stroke=color.border_strong align=center act=toggle_checked {
+              w=28
+              row w=16 h=16 radius=0 stroke-w=1 stroke=color.border_strong align=center act=toggle_checked {
                 when checked {
                   bg=color.accent
                   stroke=color.accent
@@ -120,68 +127,79 @@ def Block(label="", checked=false, text="", size=16, weight=400, leading=26, tra
           }
           row w=0 h=fill clip {
             when is_quote {
-              w=14
+              w=16
               rect w=2 h=fill bg=color.border_strong
             }
           }
-          text text w=fill field=key field-sync=host size=size weight=weight leading=leading tracking=tracking family=family color=color italic=is_quote code-color=color.accent code-bg=color.surface2 keys=Enter:split,Backspace:merge_up,Delete:merge_down,ArrowUp:nav_up,ArrowDown:nav_down,ArrowLeft:nav_left,ArrowRight:nav_right,z:undo,y:redo
+          text text w=fill field=key field-sync=host size=size weight=weight leading=leading tracking=tracking family=family color=color italic=is_quote strike=checked code-color=color.accent code-bg=color.surface3 keys=Enter:split,Backspace:merge_up,Delete:merge_down,ArrowUp:nav_up,ArrowDown:nav_down,ArrowLeft:nav_left,ArrowRight:nav_right,z:undo,y:redo,v:smart_paste,x:smart_cut,c:smart_copy,b:style_bold,i:style_italic,e:style_code {
+            when checked { color=color.text_tertiary }
+          }
         }
       }
+    }
+    col w=44 {
+      // Right padding symmetrically
     }
   }
 }
 
-
-stack#app w=fill h=fill bg=color.bg clip {
+stack#app w=fill h=fill bg=color.bg grain=0.03,1 clip keys=Escape:dismiss_menus {
   row w=fill h=fill {
     col#sidebar w=244 h=fill bg=color.bg stroke-w=1 stroke=color.border {
       when !sidebar_open { w=0; min-w=0; opacity=0; inert }
-      row w=fill h=46 align=center pad=0,16 {
-        text "Pages" style=text.micro w=fill
-        row w=24 h=24 align=center radius=4 act=new_page {
-          when hover { bg=color.surface1 }
-          text "+" style=text.ui color=color.text_secondary
-        }
+      row w=fill pad=24,16,16,16 {
+        text "Slate" style=text.micro w=fill color=color.text_secondary
       }
-      col w=fill h=fill scroll {
+      col w=fill h=fill scroll pad=0,8 {
+        row w=fill pad=8,12 {
+          text "01 · PAGES" style=text.micro color=color.text_tertiary w=fill
+        }
         each param.pages #pages-list
+        row w=fill h=30 pad=4,12 align=center radius=0 act=new_page {
+          when hover { bg=color.surface1 }
+          text "+ New page" style=text.ui color=color.text_secondary
+        }
       }
     }
     
     // main content
     col w=fill h=fill {
-      row w=fill h=46 align=center pad=0,24 gap=16 {
-        row w=28 h=28 align=center radius=4 act=toggle_sidebar {
-          when hover { bg=color.surface1 }
-          text "☰" style=text.ui color=color.text_secondary
+      row w=fill h=46 align=center pad=0,24 {
+        row gap=16 align=center {
+          row w=28 h=28 align=center radius=0 act=toggle_sidebar {
+            when hover { bg=color.surface1 }
+            text "☰" style=text.ui color=color.text_secondary
+          }
+          text param.active_page style=text.ui color=color.text
         }
-        text param.active_page style=text.micro color=color.text_secondary w=fill
-        text "slab port" style=text.micro color=color.accent
+        row w=fill
+        text param.word_count style=text.micro color=color.text_tertiary
       }
       
-      col w=fill h=fill scroll pad=0,0,120,0 align=center {
-        col w=fill max-w=708 pad=64,44,0,44 {
-          each param.blocks #blocks-list
+      col w=fill h=fill align=center {
+        col w=fill h=fill max-w=796 scroll pad=0,0,120,0 { // 708 + 44 + 44
+          row w=fill h=64
+          each param.blocks #blocks-list virtual item-extent=28 overscan=8
         }
       }
     }
   }
   when slash_open {
     stack attach=param.slash_anchor pad=8 {
-      col w=300 pad=8 radius=8 bg=color.surface1 stroke-w=1 stroke=color.border_strong {
+      col w=300 pad=8 radius=0 bg=color.bg stroke-w=1 stroke=color.border_strong {
         each param.slash_items #slash-items
       }
     }
   }
   when ctx_open {
     stack attach=param.ctx_anchor pad=8 {
-      col w=200 pad=8 radius=8 bg=color.surface1 stroke-w=1 stroke=color.border_strong {
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_cut { when hover { bg=color.surface2 }; text "Cut" style=text.ui w=fill nowrap ellipsis }
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_copy { when hover { bg=color.surface2 }; text "Copy" style=text.ui w=fill nowrap ellipsis }
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_paste { when hover { bg=color.surface2 }; text "Paste" style=text.ui w=fill nowrap ellipsis }
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_duplicate { when hover { bg=color.surface2 }; text "Duplicate" style=text.ui w=fill nowrap ellipsis }
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_turn_into { when hover { bg=color.surface2 }; text "Turn Into" style=text.ui w=fill nowrap ellipsis }
-        row w=fill h=36 pad=4,12 align=center radius=4 act=ctx_delete { when hover { bg=color.surface2 }; text "Delete" style=text.ui w=fill nowrap ellipsis }
+      col w=200 pad=8 radius=0 bg=color.bg stroke-w=1 stroke=color.border_strong {
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_cut { when hover { bg=color.surface2 }; text "Cut" style=text.ui w=fill nowrap ellipsis }
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_copy { when hover { bg=color.surface2 }; text "Copy" style=text.ui w=fill nowrap ellipsis }
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_paste { when hover { bg=color.surface2 }; text "Paste" style=text.ui w=fill nowrap ellipsis }
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_duplicate { when hover { bg=color.surface2 }; text "Duplicate" style=text.ui w=fill nowrap ellipsis }
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_turn_into { when hover { bg=color.surface2 }; text "Turn Into" style=text.ui w=fill nowrap ellipsis }
+        row w=fill h=36 pad=4,12 align=center radius=0 act=ctx_delete { when hover { bg=color.surface2 }; text "Delete" style=text.ui w=fill nowrap ellipsis }
       }
     }
   }

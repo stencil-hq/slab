@@ -11,3 +11,5 @@ slab-compile = { path = "../../crates/slab-compile" }
 slab-slir = { path = "../../crates/slab-slir" }
 winit = { workspace = true }
 signal-hook = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use bytemuck::Zeroable;
 use slab_kernel::{
+	dispatch,
 	flatten::{Frame, FrameOp, RtPath},
 	frame::Instance,
 	slir::{self, Doc},
@@ -583,6 +584,56 @@ pub struct LayerInput<'a> {
 	pub oy:     f64,
 	/// (x, y, w, h, radius) in the PARENT's logical space.
 	pub clip:   Option<(f64, f64, f64, f64, f64)>,
+}
+
+/// Focused editor geometry the kernel exposes outside retained paint ops.
+#[derive(Clone, Copy)]
+struct CaretRect {
+	x: f64,
+	y: f64,
+	w: f64,
+	h: f64,
+}
+
+fn focused_caret(inst: &Instance) -> Option<CaretRect> {
+	let mut effects = dispatch::effects_new();
+	dispatch::caret_effects(inst.doc(), &inst.st, &inst.lay, &inst.sc, &inst.ds, &mut effects);
+	effects.has_caret.then_some(CaretRect {
+		x: effects.caret_x,
+		y: effects.caret_y,
+		w: effects.caret_w,
+		h: effects.caret_h,
+	})
+}
+
+fn push_focused_caret(
+	fb: &mut FrameBuild,
+	inst: &Instance,
+	clip: ClipSt,
+	ox: f32,
+	oy: f32,
+	scale: f32,
+) {
+	let Some(caret) = focused_caret(inst) else {
+		return;
+	};
+	let (w, h) = (caret.w.max(1.0), caret.h.max(1.0));
+	fb.push_rect(clip.scissor, RectI {
+		mabcd:  [1.0, 0.0, 0.0, 1.0],
+		mtc:    [
+			0.0,
+			0.0,
+			((caret.x + w / 2.0) as f32 + ox) * scale,
+			((caret.y + h / 2.0) as f32 + oy) * scale,
+		],
+		hrs:    [w as f32 * scale / 2.0, h as f32 * scale / 2.0, 0.0, 0.0],
+		sg:     [0.0, 0.0, -1.0, 0.0],
+		dc:     [0.0, clip.radius, clip.sdf[0], clip.sdf[1]],
+		c2:     [clip.sdf[2], clip.sdf[3], 0.0, 0.0],
+		fill:   rgba(0xed_ed_ed_ff, 1.0),
+		stroke: [0.0; 4],
+		g2:     [0.0, 1.0, -1.0, 0.0],
+	});
 }
 
 // -------------------------------------------------------------- renderer ---
@@ -1357,6 +1408,7 @@ impl Renderer {
 				),
 			});
 		}
+		let layer_clip = *clips.last().expect("layer always has a clip");
 		let mut groups: Vec<(f32, f32, Option<MaskI>)> = Vec::new();
 		let mut tilts: Vec<TiltI> = Vec::new();
 		let mut hidden_groups = 0usize;
@@ -2132,6 +2184,7 @@ impl Renderer {
 				},
 			}
 		}
+		push_focused_caret(fb, li.inst, layer_clip, ox, oy, s);
 	}
 
 	fn atlas_entry(
@@ -3283,5 +3336,38 @@ mod tests {
 		assert!(refresh_gradient_table(&mut resources, 0, &doc));
 		assert_eq!(resources[0].col[0], rgba(0xaa_bb_cc_ff, 1.0));
 		assert!(!refresh_gradient_table(&mut resources, 0, &doc));
+	}
+	#[test]
+	fn focused_field_exposes_caret_for_gpu_overlay() {
+		let source = r#"
+params { value text = "abc" }
+col w=200 h=40 { text#field param.value field=value size=14 w=200 nowrap }
+"#;
+		let (slir, diagnostics) = slab_compile::compile(source, &slab_compile::Options::default());
+		assert!(!diagnostics.has_errors(), "{:?}", diagnostics.0);
+		let bytes = slab_slir::write(&slir.expect("field fixture compiles"));
+		let (doc, _) = slab_slir::decode_doc(&bytes).expect("field fixture decodes");
+		let mut inst = slab_kernel::frame::inst_from_doc(doc);
+		slab_kernel::frame::inst_set_env(&mut inst, 200.0, 40.0, 1, false, false);
+		let _ = slab_kernel::frame::inst_frame(&mut inst, 0.0);
+		assert!(slab_kernel::frame::inst_set_focus(&mut inst, "field", true));
+
+		let caret = focused_caret(&inst).expect("focused field has caret geometry");
+		assert!(caret.w > 0.0);
+		assert!(caret.h > 0.0);
+		let mut frame = FrameBuild::empty();
+		push_focused_caret(
+			&mut frame,
+			&inst,
+			ClipSt { sdf: [0.0, 0.0, 200.0, 40.0], radius: 0.0, scissor: (0, 0, 200, 40) },
+			0.0,
+			0.0,
+			1.0,
+		);
+		let overlay = &frame.rects[0];
+		assert!(overlay.mtc[2] > overlay.hrs[0]);
+		assert!(overlay.mtc[2] < 200.0 - overlay.hrs[0]);
+		assert_eq!(overlay.hrs[0], 0.5);
+		assert_eq!(overlay.fill, rgba(0xed_ed_ed_ff, 1.0));
 	}
 }
